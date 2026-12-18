@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
@@ -7,6 +8,11 @@ import numpy as np
 
 from models.behavior_model import BehaviorModel
 from models.emotion_model import EmotionModel, PLUTCHIK_EMOTIONS
+
+
+logger = logging.getLogger(__name__)
+
+EMOTION_BATCH_SIZE = 16
 
 
 @dataclass
@@ -36,12 +42,15 @@ class ConversationAnalyzer:
         output_messages: List[Dict[str, Any]] = []
         per_user_state: Dict[str, UserState] = {}
 
-        for index, record in enumerate(records):
-            speaker, text, timestamp = self._extract_record_fields(record)
+        self.model_failures = 0
+        extracted = [self._extract_record_fields(record) for record in records]
+        emotions = self._safe_emotion_predict_all([text for _, text, _ in extracted])
+
+        for index, (speaker, text, timestamp) in enumerate(extracted):
             if not speaker:
                 speaker = f"unknown_{index + 1}"
 
-            emotion_dict = self._safe_emotion_predict(text)
+            emotion_dict = emotions[index]
             behavior = self._safe_behavior_predict(text)
 
             emotion_vector = [
@@ -78,6 +87,7 @@ class ConversationAnalyzer:
         return {
             "users": users_summary,
             "messages": output_messages,
+            "model_failures": self.model_failures,
         }
 
     @staticmethod
@@ -107,6 +117,18 @@ class ConversationAnalyzer:
         normalized = collapsed.lower()
         return normalized
 
+    def _safe_emotion_predict_all(self, texts: List[str]) -> List[Dict[str, float]]:
+        predict_batch = getattr(self.emotion_model, "predict_batch", None)
+        if predict_batch is not None:
+            try:
+                results: List[Dict[str, float]] = []
+                for start in range(0, len(texts), EMOTION_BATCH_SIZE):
+                    results.extend(predict_batch(texts[start:start + EMOTION_BATCH_SIZE]))
+                return results
+            except Exception:
+                logger.warning("Batch emotion inference failed; retrying per message", exc_info=True)
+        return [self._safe_emotion_predict(text) for text in texts]
+
     def _safe_emotion_predict(self, text: str) -> Dict[str, float]:
         safe_text = text if isinstance(text, str) else ""
         try:
@@ -114,7 +136,8 @@ class ConversationAnalyzer:
             if isinstance(prediction, Mapping):
                 return {str(k): float(v) for k, v in prediction.items()}
         except Exception:
-            pass
+            self.model_failures += 1
+            logger.warning("Emotion inference failed", exc_info=True)
 
         return {emotion: 0.0 for emotion in PLUTCHIK_EMOTIONS}
 
@@ -125,7 +148,8 @@ class ConversationAnalyzer:
             if isinstance(prediction, Mapping):
                 return dict(prediction)
         except Exception:
-            pass
+            self.model_failures += 1
+            logger.warning("Behavior inference failed", exc_info=True)
 
         return {
             "label": "genuine",

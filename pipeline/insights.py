@@ -156,6 +156,7 @@ class InsightEngine:
             "emotional_intensity_level": emotional_intensity_level,
             "risk_flags": profile.risk_flags,
             "summary": profile.summary,
+            "summary_source": "llm" if llm_summary else "template",
         }
 
     @staticmethod
@@ -190,9 +191,10 @@ class InsightEngine:
     @staticmethod
     def _classify_stability(emotion_drift: List[float]) -> str:
         magnitude = math.sqrt(sum(value * value for value in emotion_drift))
-        if magnitude < 0.1:
+        # Thresholds are on the model's raw per-emotion sigmoid scale.
+        if magnitude < 0.66:
             return "stable"
-        if magnitude <= 0.3:
+        if magnitude <= 1.14:
             return "shifting"
         return "volatile"
 
@@ -414,7 +416,7 @@ class InsightEngine:
             peak = 0.0
             if isinstance(vector, list) and vector:
                 peak = max(float(v) for v in vector if isinstance(v, (int, float)))
-            low_emotion_shape = peak < 0.23
+            low_emotion_shape = peak < 0.81
 
             if short_message and has_directive and low_emotion_shape:
                 task_like += 1

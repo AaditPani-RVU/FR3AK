@@ -100,8 +100,8 @@ class EmotionModel:
 
         with torch.no_grad():
             output = self.model(**encoded)
-            logits = self._extract_logits(output)
-            probs = torch.softmax(logits, dim=-1).squeeze(0)
+            # The model already applies a per-emotion sigmoid; do not softmax again.
+            probs = self._extract_logits(output).squeeze(0)
 
         if probs.numel() != len(PLUTCHIK_EMOTIONS):
             raise RuntimeError(
@@ -136,15 +136,14 @@ class EmotionModel:
             batch_texts,
             return_tensors="pt",
             truncation=True,
-            padding="max_length",
+            padding="longest",
             max_length=self.max_length,
         )
         encoded = {key: value.to(self.device) for key, value in encoded.items()}
 
         with torch.no_grad():
             output = self.model(**encoded)
-            logits = self._extract_logits(output)
-            probs_batch = torch.softmax(logits, dim=-1)
+            probs_batch = self._extract_logits(output)
 
         if probs_batch.ndim == 1:
             probs_batch = probs_batch.unsqueeze(0)

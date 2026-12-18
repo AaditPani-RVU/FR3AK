@@ -4,10 +4,8 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>FR3AK — Conversation Analysis</title>
-<link rel="preconnect" href="https://fonts.googleapis.com" />
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,600;0,700;0,800;1,400;1,700&family=DM+Sans:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<link href="/static/vendor/fonts.css" rel="stylesheet" />
+<script src="/static/vendor/chart-4.4.0.umd.js"></script>
 <style>
 /* ── Reset & Base ─────────────────────────────────────────── */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -183,13 +181,13 @@ body::after {
 .view.active { display: block; }
 
 /* ── Upload View ──────────────────────────────────────────── */
-.upload-view {
+.upload-view.active {
   flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 72px 24px;
+  padding: 32px 24px;
   min-height: calc(100vh - 70px);
 }
 
@@ -346,6 +344,7 @@ body::after {
 }
 
 .upload-actions {
+  display: flex; align-items: center; gap: 12px;
   margin-top: 22px;
   animation: fadeUp .65s .22s ease both;
 }
@@ -897,6 +896,7 @@ body::after {
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
       Run FR3AK Pipeline
     </button>
+    <button class="btn btn-ghost" id="btn-sample" onclick="runSample()">Try the sample conversation</button>
   </div>
 
   <div class="progress-wrap" id="progress-wrap">
@@ -1024,7 +1024,7 @@ function updateNav(page, extra = '') {
     crumb.innerHTML = `<span>Home</span><span class="sep">/</span><span>Participants</span>`;
     actions.innerHTML = `<button class="btn btn-ghost" onclick="goHome()">← New file</button>`;
   } else if (page === 'analysis') {
-    crumb.innerHTML = `<span onclick="showView('view-users');updateNav('users')" style="cursor:pointer">Participants</span><span class="sep">/</span><span style="color:var(--rust)">${extra}</span>`;
+    crumb.innerHTML = `<span onclick="showView('view-users');updateNav('users')" style="cursor:pointer">Participants</span><span class="sep">/</span><span style="color:var(--rust)">${escHtml(extra)}</span>`;
     actions.innerHTML = `
       <button class="btn btn-ghost" onclick="showView('view-users');updateNav('users')">← All users</button>
       <button class="btn btn-sage" onclick="openConvModal()">
@@ -1054,6 +1054,17 @@ function setFile(f) {
   label.style.display = 'block';
   label.textContent = '📎 ' + f.name + '  (' + (f.size/1024).toFixed(1) + ' KB)';
   document.getElementById('btn-run').disabled = false;
+}
+
+async function runSample() {
+  try {
+    const res = await fetch('/static/sample_conversation.txt');
+    if (!res.ok) throw new Error('Sample conversation not found');
+    setFile(new File([await res.blob()], 'sample_conversation.txt'));
+    runPipeline();
+  } catch (e) {
+    showToast(e.message, true);
+  }
 }
 
 // ── Pipeline ──────────────────────────────────────────────────
@@ -1097,6 +1108,9 @@ async function runPipeline() {
     pf.style.width = '100%';
     ps.textContent = 'Complete.';
     S.data = await res.json();
+    if (S.data.analysis.model_failures) {
+      showToast(`${S.data.analysis.model_failures} model calls failed; those results are blank.`, true);
+    }
     setTimeout(() => {
       pw.style.display = 'none';
       btn.disabled = false;
@@ -1137,13 +1151,13 @@ function renderUsers() {
 
     const toneClass = 'tag-tone-' + tone;
     const flagsHtml = flags.slice(0,2).map(f =>
-      `<span class="tag tag-risk">${f}</span>`).join('');
+      `<span class="tag tag-risk">${escHtml(f)}</span>`).join('');
 
     card.innerHTML = `
       <div class="user-card-head">
         <div class="flex-center gap-12">
-          <div class="user-avatar" style="background:${color}">${user[0]}</div>
-          <div class="user-name">${user}</div>
+          <div class="user-avatar" style="background:${color}">${escHtml(user[0])}</div>
+          <div class="user-name">${escHtml(user)}</div>
         </div>
         <div class="user-msg-count">${msgCount} msg${msgCount!==1?'s':''}</div>
       </div>
@@ -1153,7 +1167,7 @@ function renderUsers() {
         <span class="tag tag-neutral">manip: ${profile.manipulation_level||'low'}</span>
         ${flagsHtml}
       </div>
-      <div class="user-summary-short">${profile.summary || ''}</div>
+      <div class="user-summary-short">${escHtml(profile.summary || '')}</div>
     `;
     card.addEventListener('click', () => renderAnalysis(user));
     grid.appendChild(card);
@@ -1199,13 +1213,14 @@ function renderAnalysis(user) {
 
   profileCard.innerHTML = `
     <div class="profile-head">
-      <div class="profile-avatar" style="background:${color}">${user[0]}</div>
+      <div class="profile-avatar" style="background:${color}">${escHtml(user[0])}</div>
       <div class="profile-name-wrap">
-        <div class="profile-name">${user}</div>
+        <div class="profile-name">${escHtml(user)}</div>
         <div class="profile-dominant">dominant emotion · ${profile.dominant_emotion||'unknown'}</div>
       </div>
     </div>
-    <div class="profile-summary">${profile.summary||'No summary available.'}</div>
+    <div class="profile-summary">${escHtml(profile.summary||'No summary available.')}</div>
+    <div class="profile-dominant" style="margin-bottom:12px">summary · ${profile.summary_source==='llm' ? 'written by an LLM from the model outputs' : 'template'}</div>
     <div class="stats-row">
       <div class="stat-box"><div class="stat-val">${tone}</div><div class="stat-key">Tone</div></div>
       <div class="stat-box"><div class="stat-val">${profile.sarcasm_level||'low'}</div><div class="stat-key">Sarcasm</div></div>
@@ -1543,11 +1558,11 @@ function openConvModal() {
     ].join('');
 
     item.innerHTML = `
-      <div class="msg-avatar" style="background:${color}">${user[0]}</div>
+      <div class="msg-avatar" style="background:${color}">${escHtml(user[0])}</div>
       <div class="msg-body">
         <div class="msg-meta">
-          <span class="msg-speaker" style="color:${color}">${user}</span>
-          ${ts ? `<span class="msg-time">${ts}</span>` : ''}
+          <span class="msg-speaker" style="color:${color}">${escHtml(user)}</span>
+          ${ts ? `<span class="msg-time">${escHtml(String(ts))}</span>` : ''}
           ${flagsHtml ? `<div class="msg-flags">${flagsHtml}</div>` : ''}
         </div>
         <div class="msg-text">${escHtml(text)}</div>

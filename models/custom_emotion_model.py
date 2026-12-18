@@ -20,6 +20,14 @@ PLUTCHIK_EMOTIONS: Tuple[str, ...] = (
 )
 
 
+def _load_encoder_config(base_model_name: str) -> Any:
+    # Prefer the local Hugging Face cache so the app starts without a network.
+    try:
+        return AutoConfig.from_pretrained(base_model_name, local_files_only=True)
+    except OSError:
+        return AutoConfig.from_pretrained(base_model_name)
+
+
 @dataclass
 class EmotionModelOutput:
     logits: torch.Tensor
@@ -81,7 +89,7 @@ class PlutchikEmotionModelV2(nn.Module):
         n_heads: int = 4,
     ) -> None:
         super().__init__()
-        encoder_config = AutoConfig.from_pretrained(base_model_name)
+        encoder_config = _load_encoder_config(base_model_name)
         self.encoder = AutoModel.from_config(encoder_config)
         hidden_size = self.encoder.config.hidden_size
 
@@ -212,7 +220,7 @@ def _infer_hidden_size(base_model_name: str, state_dict: Dict[str, torch.Tensor]
         if isinstance(tensor, torch.Tensor) and tensor.ndim == 2:
             return int(tensor.shape[1])
 
-    config = AutoConfig.from_pretrained(base_model_name)
+    config = _load_encoder_config(base_model_name)
     hidden_size = getattr(config, "hidden_size", None)
     if isinstance(hidden_size, int):
         return hidden_size

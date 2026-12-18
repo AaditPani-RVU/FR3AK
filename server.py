@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Tuple
 
@@ -25,7 +27,13 @@ from pipeline.visualizer import build_visualization_data
 from utils.parser import parse_conversation
 
 
-app = FastAPI(title="FR3AK", docs_url=None, redoc_url=None)
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    get_analyzer()  # load the models before the first request, and fail loudly here
+    yield
+
+
+app = FastAPI(title="FR3AK", docs_url=None, redoc_url=None, lifespan=lifespan)
 
 _analyzer: ConversationAnalyzer | None = None
 
@@ -78,7 +86,10 @@ def load_data(content: bytes, filename: str) -> Tuple[List[Dict[str, Any]], str]
         return records, "txt"
 
     if ext == ".json":
-        payload = json.loads(content.decode("utf-8", errors="ignore"))
+        try:
+            payload = json.loads(content.decode("utf-8", errors="ignore"))
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid JSON file: {exc}") from exc
         return _normalize_json_records(payload), "json"
 
     return [], ext
@@ -100,11 +111,11 @@ async def index() -> HTMLResponse:
 # ── API ──────────────────────────────────────────────────────────────────────
 
 @app.post("/api/analyze")
-async def analyze(file: UploadFile = File(...)) -> JSONResponse:
-    content = await file.read()
+def analyze(file: UploadFile = File(...)) -> JSONResponse:
+    content = file.file.read()
     records, source_type = load_data(content, file.filename or "upload.txt")
     if not records:
-        raise HTTPException(status_code=422, detail="No valid records found in uploaded file.")
+        raise HTTPException(status_code=422, detail="No messages found. Expected lines like 'Alice at 10:00 : Hello'.")
 
     analyzer = get_analyzer()
     analysis_output = analyzer.analyze(records)
@@ -122,4 +133,9 @@ async def analyze(file: UploadFile = File(...)) -> JSONResponse:
 
 
 if __name__ == "__main__":
-    uvicorn.run("server:app", host="0.0.0.0", port=8000, reload=False)
+    # Localhost only by default: the API has no authentication.
+    uvicorn.run(
+        app,
+        host=os.getenv("HOST", "127.0.0.1"),
+        port=int(os.getenv("PORT", "8000")),
+    )

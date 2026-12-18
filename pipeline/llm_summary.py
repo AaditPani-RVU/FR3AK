@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -12,6 +13,12 @@ load_dotenv(Path(__file__).parent.parent / ".env")
 logger = logging.getLogger(__name__)
 
 _client = None
+
+# Keep a bad venue network from stalling the app: fail fast, then use the
+# template summaries for a while instead of timing out once per speaker.
+REQUEST_TIMEOUT_SECONDS = 8.0
+RETRY_AFTER_SECONDS = 60.0
+_unavailable_until = 0.0
 
 
 def _get_client():
@@ -24,7 +31,7 @@ def _get_client():
             return None
         try:
             from groq import Groq
-            _client = Groq(api_key=key)
+            _client = Groq(api_key=key, timeout=REQUEST_TIMEOUT_SECONDS, max_retries=0)
         except ImportError:
             logger.warning("LLM summary disabled: 'groq' package not installed — run: pip install groq")
             return None
@@ -37,6 +44,9 @@ def generate_llm_summary(
     insight_data: Dict[str, Any],
 ) -> Optional[str]:
     """Return a Groq LLM summary for a single speaker, or None on failure/no key."""
+    global _unavailable_until
+    if time.monotonic() < _unavailable_until:
+        return None
     client = _get_client()
     if client is None:
         return None
@@ -91,5 +101,6 @@ def generate_llm_summary(
         result = resp.choices[0].message.content
         return result.strip() if result else None
     except Exception as exc:
-        logger.warning("LLM summary failed for %s: %s", speaker, exc, exc_info=True)
+        _unavailable_until = time.monotonic() + RETRY_AFTER_SECONDS
+        logger.warning("LLM summary failed, using template summaries: %s", exc)
         return None

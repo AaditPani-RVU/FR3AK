@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date, datetime, time
 from enum import Enum
 import re
@@ -68,6 +68,16 @@ class ParseResult:
     def as_dicts(self) -> List[Dict[str, Any]]:
         return [record.to_dict() for record in self.records]
 
+
+# Timestamps contain colons, so match their shape explicitly. The looser patterns
+# below would split "Alice at 10:00 : Hi" at the colon inside "10:00".
+TIMESTAMPED_LINE_RE = re.compile(
+    r"^\s*(?P<speaker>.+?)\s+at\s+"
+    r"(?P<timestamp>(?:\d{4}-\d{1,2}-\d{1,2}\s+|\d{1,2}-\d{1,2}-\d{4}\s+)?"
+    r"\d{1,2}:\d{2}(?::\d{2}(?:::[A-Za-z]{3,9}:\d{1,2}:\d{1,2}:\d{4})?)?"
+    r"(?:\s*[AaPp][Mm])?)"
+    r"\s*:\s*(?P<message>.*)\s*$"
+)
 
 STRICT_LINE_RE = re.compile(
     r"^\s*(?P<speaker>.+?)\s+at\s+(?P<timestamp>.+?)\s*:\s*(?P<message>.*)\s*$"
@@ -157,7 +167,12 @@ def _parse_timestamp(raw_timestamp: str) -> tuple[Optional[TimestampInfo], Optio
     for fmt, hint in (
         ("%Y-%m-%d %H:%M:%S", "iso-datetime"),
         ("%d-%m-%Y %H:%M:%S", "dmy-datetime"),
+        ("%Y-%m-%d %H:%M", "iso-datetime"),
+        ("%d-%m-%Y %H:%M", "dmy-datetime"),
         ("%H:%M:%S", "clock"),
+        ("%H:%M", "clock"),
+        ("%I:%M %p", "clock"),
+        ("%I:%M%p", "clock"),
     ):
         try:
             parsed = datetime.strptime(cleaned, fmt)
@@ -202,7 +217,7 @@ def parse_conversation(text: str, include_empty_lines: bool = False) -> ParseRes
         if not stripped and not include_empty_lines:
             continue
 
-        strict_match = STRICT_LINE_RE.match(raw_line)
+        strict_match = TIMESTAMPED_LINE_RE.match(raw_line) or STRICT_LINE_RE.match(raw_line)
         match = strict_match if strict_match else LENIENT_LINE_RE.match(raw_line)
 
         if not match:
@@ -322,7 +337,10 @@ def parse_conversation(text: str, include_empty_lines: bool = False) -> ParseRes
     for identity in speaker_mapping.values():
         speaker_id_mapping[identity.speaker_id] = identity
 
-    records.sort(key=lambda item: item.ordering_key)
+    # Only reorder when every message carries a full date. Clock-only times would
+    # misplace messages sent after midnight, so those keep their file order.
+    if records and all(r.timestamp and r.timestamp.date_value for r in records):
+        records.sort(key=lambda item: item.ordering_key)
 
     return ParseResult(
         records=records,
